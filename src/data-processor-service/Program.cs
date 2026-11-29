@@ -1,0 +1,37 @@
+using DataProcessor.Model;
+using Microsoft.EntityFrameworkCore;
+
+// Load .env for local runs
+// In Docker, compose injects these as real env vars, so Load() does nothing
+DotNetEnv.Env.TraversePath().Load();
+
+var builder = Host.CreateApplicationBuilder(args);
+
+// Auto-detect Docker so the same code works locally and in a container
+bool isDocker = File.Exists("/.dockerenv")
+    || Environment.GetEnvironmentVariable("RUNNING_IN_DOCKER") == "true";
+
+string host     = Environment.GetEnvironmentVariable("POSTGRES_HOST") ?? (isDocker ? "postgres" : "localhost");
+string port     = Environment.GetEnvironmentVariable("POSTGRES_PORT") ?? "5432";
+string database = Environment.GetEnvironmentVariable("POSTGRES_NAME") ?? "football_dwh";
+string user     = Environment.GetEnvironmentVariable("POSTGRES_USER")
+    ?? throw new InvalidOperationException("Missing POSTGRES_USER environment variable.");
+string password = Environment.GetEnvironmentVariable("POSTGRES_PASSWORD")
+    ?? throw new InvalidOperationException("Missing POSTGRES_PASSWORD environment variable.");
+
+string dwhConnection =
+    $"Host={host};Port={port};Database={database};Username={user};Password={password}";
+
+builder.Services.AddDbContext<FootballDwhContext>(options =>
+    options.UseNpgsql(dwhConnection));
+
+var host_app = builder.Build();
+
+// Apply migrations at start so the worker updates the dwh-db schema
+using (var scope = host_app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<FootballDwhContext>();
+    db.Database.Migrate();
+}
+
+host_app.Run();

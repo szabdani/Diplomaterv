@@ -21,20 +21,20 @@ public class DimRole
     public string? RoleCode { get; set; }
 
     [Column("w_att")]
-    public double WAtt { get; set; }
+    public decimal WAtt { get; set; }
 
     [Column("w_play")]
-    public double WPlay { get; set; }
+    public decimal WPlay { get; set; }
 
     [Column("w_def")]
-    public double WDef { get; set; }
+    public decimal WDef { get; set; }
 
     [Column("w_eff")]
-    public double WEff { get; set; }
+    public decimal WEff { get; set; }
 
     [Column("w_gks")]
-    public double WGks { get; set; }
+    public decimal WGks { get; set; }
 
     [Column("w_gkd")]
-    public double WGkd { get; set; }
+    public decimal WGkd { get; set; }
 }
