@@ -55,6 +55,9 @@ public class DimPlayer
     [Column("height_cm")]
     public int? HeightCm { get; set; }
 
+    [Column("weight_kg")]
+    public int? WeightKg { get; set; }
+
     [ForeignKey(nameof(PositionId))]
     public DimPosition? Position { get; set; }
 

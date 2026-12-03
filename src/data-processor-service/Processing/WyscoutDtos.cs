@@ -74,3 +74,95 @@ public class WyscoutTeamDto
     [JsonPropertyName("type")]
     public string? Type { get; set; }
 }
+
+/// <summary>
+/// The nested Wyscout "role" object describing a player's coarse position
+/// </summary>
+public class WyscoutRole
+{
+    /// <summary>
+    /// Two-letter code: 'GK', 'DF', 'MD', 'FW'
+    /// </summary>
+    [JsonPropertyName("code2")]
+    public string? Code2 { get; set; }
+
+    /// <summary>
+    /// Three-letter code: 'GKP', 'DEF', 'MID', 'FWD'
+    /// </summary>
+    [JsonPropertyName("code3")]
+    public string? Code3 { get; set; }
+
+    /// <summary>
+    /// Name: 'Goalkeeper', 'Defender', 'Midfielder', 'Forward'
+    /// </summary>
+    [JsonPropertyName("name")]
+    public string? Name { get; set; }
+}
+
+/// <summary>
+/// One entry of players.json.
+/// </summary>
+public class WyscoutPlayerDto
+{
+    [JsonPropertyName("wyId")]
+    public int WyId { get; set; }
+
+    [JsonPropertyName("firstName")]
+    public string? FirstName { get; set; }
+
+    [JsonPropertyName("middleName")]
+    public string? MiddleName { get; set; }
+
+    [JsonPropertyName("lastName")]
+    public string? LastName { get; set; }
+
+    /// <summary>
+    /// Abbreviated display name: "H. Tekin"
+    /// </summary>
+    [JsonPropertyName("shortName")]
+    public string? ShortName { get; set; }
+
+    /// <summary>
+    /// ISO date: "1989-06-17".
+    /// </summary>
+    [JsonPropertyName("birthDate")]
+    public string? BirthDate { get; set; }
+
+    /// <summary>
+    /// Preferred foot: 'left', 'right', 'both', or empty/'null' when unknown
+    /// </summary>
+    [JsonPropertyName("foot")]
+    public string? Foot { get; set; }
+
+    /// <summary>
+    /// Height in centimetres
+    /// 0 or missing when unknown
+    /// </summary>
+    [JsonPropertyName("height")]
+    public int? Height { get; set; }
+
+    /// <summary>
+    /// Weight in kilograms
+    /// 0 or missing when unknown
+    /// </summary>
+    [JsonPropertyName("weight")]
+    public int? Weight { get; set; }
+
+    [JsonPropertyName("role")]
+    public WyscoutRole? Role { get; set; }
+
+    /// <summary>
+    /// Nationality by passport
+    /// </summary>
+    [JsonPropertyName("passportArea")]
+    public WyscoutArea? PassportArea { get; set; }
+
+    /// <summary>
+    /// Wyscout id of the player's current club
+    /// The dataset is inconsistent about this field -> use FlexibleNullableIntConverter to read it
+    /// </summary>
+    [JsonPropertyName("currentTeamId")]
+    [JsonConverter(typeof(FlexibleNullableIntConverter))]
+    public int? CurrentTeamId { get; set; }
+}
+

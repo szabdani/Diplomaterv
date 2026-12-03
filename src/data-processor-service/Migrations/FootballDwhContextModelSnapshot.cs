@@ -264,6 +264,10 @@ namespace DataProcessor.Migrations
                         .HasColumnType("text")
                         .HasColumnName("tm_player_id");
 
+                    b.Property<int?>("WeightKg")
+                        .HasColumnType("integer")
+                        .HasColumnName("weight_kg");
+
                     b.Property<int?>("WyPlayerId")
                         .HasColumnType("integer")
                         .HasColumnName("wy_player_id");

@@ -39,8 +39,9 @@ public class ClaimCheckProcessor
         // The scraper stores the Wyscout arrays under payload.items.
         return (source, entityType) switch
         {
-            ("wyscout", "competitions") => await UpsertCompetitionsAsync(rawDocument, ct),
-            ("wyscout", "teams")        => await UpsertTeamsAsync(rawDocument, ct),
+            ("wyscout", "competitions")  => await UpsertCompetitionsAsync(rawDocument, ct),
+            ("wyscout", "teams")         => await UpsertTeamsAsync(rawDocument, ct),
+            ("wyscout", "players_batch") => await UpsertPlayersAsync(rawDocument, ct),
             _ => 0, // other sources/entities handled in later ETL steps
         };
     }
@@ -53,13 +54,13 @@ public class ClaimCheckProcessor
     /// Pulls the raw Wyscout array out of payload.items and deserializes it intothe given DTO list
     /// Returns an empty list if the payload is missing/shaped unexpectedly
     /// </summary>
-    internal static List<T> ExtractItems<T>(BsonDocument rawDocument)
+    internal static List<T> ExtractArray<T>(BsonDocument rawDocument, string arrayField)
     {
         var payload = rawDocument.GetValue("payload", BsonNull.Value);
         if (payload is not BsonDocument payloadDoc)
             return new List<T>();
 
-        var items = payloadDoc.GetValue("items", BsonNull.Value);
+        var items = payloadDoc.GetValue(arrayField, BsonNull.Value);
         if (items is not BsonArray)
             return new List<T>();
 
@@ -75,7 +76,7 @@ public class ClaimCheckProcessor
 
     private async Task<int> UpsertCompetitionsAsync(BsonDocument rawDocument, CancellationToken ct)
     {
-        var dtos = ExtractItems<WyscoutCompetitionDto>(rawDocument);
+        var dtos = ExtractArray<WyscoutCompetitionDto>(rawDocument, "items");
         int affected = 0;
 
         foreach (var dto in dtos)
@@ -111,7 +112,7 @@ public class ClaimCheckProcessor
 
     private async Task<int> UpsertTeamsAsync(BsonDocument rawDocument, CancellationToken ct)
     {
-        var dtos = ExtractItems<WyscoutTeamDto>(rawDocument);
+        var dtos = ExtractArray<WyscoutTeamDto>(rawDocument, "items");
         int affected = 0;
 
         foreach (var dto in dtos)
@@ -140,4 +141,91 @@ public class ClaimCheckProcessor
         _logger.LogInformation("dim_team: upserted {Count} clubs", affected);
         return affected;
     }
+
+    // =====================================================================
+    // dim_player helpers
+    // =====================================================================
+
+    /// <summary>
+    /// Returns the dim_position surrogate key for a Wyscout role
+    /// </summary>
+    private async Task<int?> ResolvePositionIdAsync(WyscoutRole? role, CancellationToken ct)
+    {
+        var mapped = DimensionMapper.ToDimPosition(role);
+        if (mapped is null)
+            return null;
+
+        var existing = await _db.Positions
+            .FirstOrDefaultAsync(p => p.WyPositionCode == mapped.WyPositionCode, ct);
+        if (existing is not null)
+            return existing.PositionId;
+
+        _db.Positions.Add(mapped);
+        // Flush so the identity key is generated and can be referenced by the player.
+        await _db.SaveChangesAsync(ct);
+        return mapped.PositionId;
+    }
+
+    /// <summary>
+    /// Resolves a Wyscout team id to its dim_team surrogate key
+    /// </summary>
+    private async Task<int?> ResolveTeamIdAsync(int? wyTeamId, CancellationToken ct)
+    {
+        if (wyTeamId is null or 0)
+            return null;
+
+        var team = await _db.Teams
+            .FirstOrDefaultAsync(t => t.WyTeamId == wyTeamId, ct);
+        return team?.TeamId;
+    }
+
+    // -----------------------------------------------------------------
+    // dim_player (+ dim_position)
+    // -----------------------------------------------------------------
+
+    private async Task<int> UpsertPlayersAsync(BsonDocument rawDocument, CancellationToken ct)
+    {
+        var dtos = ExtractArray<WyscoutPlayerDto>(rawDocument, "players");
+        int affected = 0;
+
+        foreach (var dto in dtos)
+        {
+            var mapped = DimensionMapper.ToDimPlayer(dto);
+
+            // Resolve the coarse Wyscout position to a dim_position surrogate
+            // Creates the four GK/DF/MD/FW rows the first time each is seen.
+            mapped.PositionId = await ResolvePositionIdAsync(dto.Role, ct);
+
+            // Resolve the player's current club id to a dim_team surrogate
+            // Null when the player has no club or the club is out of scope
+            mapped.CurrentTeamId = await ResolveTeamIdAsync(dto.CurrentTeamId, ct);
+
+            var existing = await _db.Players
+                .FirstOrDefaultAsync(p => p.WyPlayerId == mapped.WyPlayerId, ct);
+
+            if (existing is null)
+            {
+                _db.Players.Add(mapped);
+            }
+            else
+            {
+                existing.FullName = mapped.FullName;
+                existing.ShortName = mapped.ShortName;
+                existing.DateOfBirth = mapped.DateOfBirth;
+                existing.Nationality = mapped.Nationality;
+                existing.Foot = mapped.Foot;
+                existing.HeightCm = mapped.HeightCm;
+                existing.WeightKg = mapped.WeightKg;
+                existing.PositionId = mapped.PositionId;
+                existing.CurrentTeamId = mapped.CurrentTeamId;
+                // tm_player_id and cap_matched are owned by later enrichment steps
+            }
+            affected++;
+        }
+
+        await _db.SaveChangesAsync(ct);
+        _logger.LogInformation("dim_player: upserted {Count} players", affected);
+        return affected;
+    }
+
 }
