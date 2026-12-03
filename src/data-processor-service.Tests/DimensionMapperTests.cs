@@ -103,4 +103,57 @@ public class DimensionMapperTests
         Assert.Equal("Lazio", dim.OfficialName);
         Assert.Equal("Lazio", dim.ShortName);
     }
+
+     // ---------- Wyscout literal "\uXXXX" decoding ----------
+
+    [Theory]
+    // The strings on the left are exactly how they arrive from teams.json: a real
+    // backslash + "uXXXX" text, which C# writes with a doubled backslash here.
+    [InlineData("Deportivo Alav\\u00e9s", "Deportivo Alavés")]
+    [InlineData("FC Bayern M\\u00fcnchen", "FC Bayern München")]
+    [InlineData("Club Atl\\u00e9tico de Madrid", "Club Atlético de Madrid")]
+    [InlineData("1. FC K\\u00f6ln", "1. FC Köln")]
+    [InlineData("AS Saint-\\u00c9tienne", "AS Saint-Étienne")]           // uppercase hex letters
+    [InlineData("Societ\\u00e0 Polisportiva Ars et Labor 2013", "Società Polisportiva Ars et Labor 2013")]
+    [InlineData("Arsenal FC", "Arsenal FC")]                             // plain ASCII, unchanged
+    [InlineData("", "")]
+    [InlineData(null, null)]
+    public void DecodeWyscoutEscapes_turns_literal_escapes_into_characters(string? input, string? expected)
+    {
+        Assert.Equal(expected, DimensionMapper.DecodeWyscoutEscapes(input));
+    }
+
+    [Fact]
+    public void ToDimTeam_decodes_escaped_names()
+    {
+        // As stored in the public Wyscout teams.json for wyId 696.
+        var dto = new WyscoutTeamDto
+        {
+            WyId = 696,
+            Name = "Deportivo Alav\\u00e9s",
+            OfficialName = "Deportivo Alav\\u00e9s",
+            Type = "club",
+        };
+
+        var dim = DimensionMapper.ToDimTeam(dto);
+
+        Assert.Equal("Deportivo Alavés", dim.OfficialName);
+        Assert.Equal("Deportivo Alavés", dim.ShortName);
+    }
+
+    [Fact]
+    public void ToDimCompetition_decodes_escaped_country()
+    {
+        var dto = new WyscoutCompetitionDto
+        {
+            WyId = 1,
+            Name = "x",
+            Area = new WyscoutArea { Name = "M\\u00e9xico" },
+            Type = "club",
+        };
+
+        var dim = DimensionMapper.ToDimCompetition(dto);
+
+        Assert.Equal("México", dim.Country);
+    }
 }

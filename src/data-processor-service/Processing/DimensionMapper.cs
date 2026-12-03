@@ -1,4 +1,5 @@
 using DataProcessor.Model;
+using System.Text.RegularExpressions;
 
 namespace DataProcessor.Processing;
 
@@ -27,13 +28,36 @@ public static class DimensionMapper
         string.Equals(team.Type, ClubType, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Matches a literal "\uXXXX" escape sequence (a real backslash, not a control char).
+    /// </summary>
+    private static readonly Regex LiteralUnicodeEscape = new(@"\\u(?<hex>[0-9A-Fa-f]{4})", RegexOptions.Compiled);
+
+    /// <summary>
+    /// The public Wyscout dataset stores accented names with a literal "\uXXXX" escape text
+    /// The scraper keeps the format, so this function decodes those escapes back into real Unicode characters
+    ///
+    /// Returns null/empty inputs unchanged so callers keep control over null vs empty-string semantics
+    /// </summary>
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(value))]
+    internal static string? DecodeWyscoutEscapes(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || !value.Contains("\\u"))
+            return value;
+
+        return LiteralUnicodeEscape.Replace(
+            value,
+            m => ((char)Convert.ToInt32(m.Groups["hex"].Value, 16)).ToString());
+    }
+
+
+    /// <summary>
     /// Maps a raw Wyscout competition to a dim_competition entity
     /// </summary>
     public static DimCompetition ToDimCompetition(WyscoutCompetitionDto dto) => new()
     {
         WyCompetitionId = dto.WyId,
-        Name = dto.Name ?? string.Empty,
-        Country = dto.Area?.Name ?? string.Empty,
+        Name = DecodeWyscoutEscapes(dto.Name) ?? string.Empty,
+        Country = DecodeWyscoutEscapes(dto.Area?.Name) ?? string.Empty,
     };
 
     /// <summary>
@@ -42,8 +66,8 @@ public static class DimensionMapper
     public static DimTeam ToDimTeam(WyscoutTeamDto dto) => new()
     {
         WyTeamId = dto.WyId,
-        OfficialName = dto.OfficialName ?? dto.Name ?? string.Empty,
-        ShortName = dto.Name,
+        OfficialName = DecodeWyscoutEscapes(dto.OfficialName) ?? DecodeWyscoutEscapes(dto.Name) ?? string.Empty,
+        ShortName = DecodeWyscoutEscapes(dto.Name) ?? string.Empty,
         CompetitionId = null, // the ETL resolves this later by looking up the competition from match data
     };
 }

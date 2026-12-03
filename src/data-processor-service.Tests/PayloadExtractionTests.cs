@@ -29,7 +29,7 @@ public class PayloadExtractionTests
             {
                 { "wyId", 524 },
                 { "name", "Italian first division" },
-                { "area", new BsonDocument { { "name", "Italy" }, { "alpha3code", "ITA" } } },
+                { "area", new BsonDocument { { "id", "380" }, { "name", "Italy" }, { "alpha3code", "ITA" } } },
                 { "type", "club" },
             },
             new BsonDocument
@@ -39,11 +39,19 @@ public class PayloadExtractionTests
                 { "area", new BsonDocument { { "name", "England" } } },
                 { "type", "club" },
             },
+            new BsonDocument
+            {
+                { "name", "World Cup" },
+                { "wyId", 28 },
+                { "format", "International cup" },
+                { "area", new BsonDocument { { "name", "" }, { "id", 0 }, { "alpha3code", "XWO" }, { "alpha2code", "" } } },
+                { "type", "international" },
+            }
         });
 
         var dtos = ClaimCheckProcessor.ExtractItems<WyscoutCompetitionDto>(doc);
 
-        Assert.Equal(2, dtos.Count);
+        Assert.Equal(3, dtos.Count);
         Assert.Equal(524, dtos[0].WyId);
         Assert.Equal("Italian first division", dtos[0].Name);
         Assert.Equal("Italy", dtos[0].Area?.Name);
