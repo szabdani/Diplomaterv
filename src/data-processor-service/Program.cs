@@ -1,5 +1,6 @@
 using DataProcessor.Model;
 using Microsoft.EntityFrameworkCore;
+using DataProcessor;
 
 // Load .env for local runs
 // In Docker, compose injects these as real env vars, so Load() does nothing
@@ -24,6 +25,9 @@ string dwhConnection =
 
 builder.Services.AddDbContext<FootballDwhContext>(options =>
     options.UseNpgsql(dwhConnection));
+
+// Register the Worker as a hosted service so it runs in the background
+builder.Services.AddHostedService<Worker>();
 
 var host_app = builder.Build();
 

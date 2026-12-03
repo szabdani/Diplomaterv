@@ -1,0 +1,112 @@
+using System.Text;
+using System.Text.Json;
+using DataProcessor.Model;
+using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
+
+namespace DataProcessor;
+
+/// <summary>
+/// Background service that consumes Claim-Check notifications from RabbitMQ
+/// 
+/// Resolves each one against the raw-db MongoDB, and (for now) logs what it received
+/// Processes one message at a time. Manual ack only after successful handling so a crash re-queues the message.
+/// </summary>
+public class Worker : BackgroundService
+{
+    private readonly ILogger<Worker> _logger;
+    private readonly RawDocumentStore _rawStore;
+
+    private IConnection? _connection;
+    private IChannel? _channel;
+
+    public Worker(ILogger<Worker> logger)
+    {
+        _logger = logger;
+        _rawStore = new RawDocumentStore();
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        bool isDocker = File.Exists("/.dockerenv")
+            || Environment.GetEnvironmentVariable("RUNNING_IN_DOCKER") == "true";
+
+        var factory = new ConnectionFactory
+        {
+            HostName = Environment.GetEnvironmentVariable("RABBITMQ_HOST") ?? (isDocker ? "rabbitmq" : "localhost"),
+            Port     = int.Parse(Environment.GetEnvironmentVariable("RABBITMQ_PORT") ?? "5672"),
+            UserName = Environment.GetEnvironmentVariable("RABBITMQ_USER") ?? "guest",
+            Password = Environment.GetEnvironmentVariable("RABBITMQ_PASSWORD") ?? "guest",
+        };
+
+        string queue = Environment.GetEnvironmentVariable("RABBITMQ_QUEUE") ?? "data_processing_queue";
+
+        _connection = await factory.CreateConnectionAsync(stoppingToken);
+        _channel = await _connection.CreateChannelAsync(cancellationToken: stoppingToken);
+
+        // Declare the queue durable to match the scraper's declaration.
+        await _channel.QueueDeclareAsync(
+            queue: queue, durable: true, exclusive: false, autoDelete: false,
+            arguments: null, cancellationToken: stoppingToken);
+
+        // One message at a time. Doesn't dispatch a new one until the current is acked.
+        await _channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 1, global: false,
+            cancellationToken: stoppingToken);
+
+        _logger.LogInformation("Listening on queue '{Queue}'...", queue);
+
+        var consumer = new AsyncEventingBasicConsumer(_channel);
+        consumer.ReceivedAsync += async (_, ea) =>
+        {
+            try
+            {
+                var json = Encoding.UTF8.GetString(ea.Body.ToArray());
+                var msg = JsonSerializer.Deserialize<ClaimCheckMessage>(json);
+
+                if (msg is null || string.IsNullOrWhiteSpace(msg.DocumentId))
+                {
+                    _logger.LogWarning("Received malformed message, discarding: {Json}", json);
+                    await _channel!.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false);
+                    return;
+                }
+
+                var doc = await _rawStore.GetByIdAsync(msg.DocumentId, stoppingToken);
+
+                if (doc is null)
+                {
+                    _logger.LogWarning("No Mongo document for id '{Id}' (source={Source}, entity={Entity})",
+                        msg.DocumentId, msg.Source, msg.EntityType);
+                }
+                else
+                {
+                    // TEST: No transformation yet, just logs the message.
+                    int fieldCount = doc.ElementCount;
+                    _logger.LogInformation(
+                        "Resolved {Source}/{Entity} id={Id} ({Fields} top-level fields)",
+                        msg.Source, msg.EntityType, msg.DocumentId, fieldCount);
+                }
+
+                await _channel!.BasicAckAsync(ea.DeliveryTag, multiple: false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to process message; re-queueing.");
+                // TEST: requeue so no data is lost while testing.
+                await _channel!.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: true);
+            }
+        };
+
+        await _channel.BasicConsumeAsync(queue: queue, autoAck: false, consumer: consumer,
+            cancellationToken: stoppingToken);
+
+        // Keep the service alive until shutdown.
+        await Task.Delay(Timeout.Infinite, stoppingToken);
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        if (_channel is not null) await _channel.CloseAsync(cancellationToken);
+        if (_connection is not null) await _connection.CloseAsync(cancellationToken);
+        await base.StopAsync(cancellationToken);
+    }
+}
