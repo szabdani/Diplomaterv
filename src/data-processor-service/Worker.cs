@@ -16,14 +16,16 @@ public class Worker : BackgroundService
 {
     private readonly ILogger<Worker> _logger;
     private readonly RawDocumentStore _rawStore;
+    private readonly IServiceScopeFactory _scopeFactory;
 
     private IConnection? _connection;
     private IChannel? _channel;
 
-    public Worker(ILogger<Worker> logger)
+    public Worker(ILogger<Worker> logger, IServiceScopeFactory scopeFactory)
     {
         _logger = logger;
         _rawStore = new RawDocumentStore();
+        _scopeFactory = scopeFactory;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -79,11 +81,15 @@ public class Worker : BackgroundService
                 }
                 else
                 {
-                    // TEST: No transformation yet, just logs the message.
-                    int fieldCount = doc.ElementCount;
+                    using var scope = _scopeFactory.CreateScope();
+                    var processor = scope.ServiceProvider.GetRequiredService<Processing.ClaimCheckProcessor>();
+
+                    int affectedRows = await processor.ProcessAsync(msg.Source, msg.EntityType, doc, stoppingToken);
+
+                    // Log the number of affected rows in the dimension tables for visibility.
                     _logger.LogInformation(
-                        "Resolved {Source}/{Entity} id={Id} ({Fields} top-level fields)",
-                        msg.Source, msg.EntityType, msg.DocumentId, fieldCount);
+                        "Processed {Source}/{Entity} id={Id} ({affectedRows} dim rows affected).",
+                        msg.Source, msg.EntityType, msg.DocumentId, affectedRows);
                 }
 
                 await _channel!.BasicAckAsync(ea.DeliveryTag, multiple: false);

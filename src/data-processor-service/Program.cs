@@ -29,6 +29,9 @@ builder.Services.AddDbContext<FootballDwhContext>(options =>
 // Register the Worker as a hosted service so it runs in the background
 builder.Services.AddHostedService<Worker>();
 
+// Scoped one ClaimCheckProcessor per message-processing scope.
+builder.Services.AddScoped<DataProcessor.Processing.ClaimCheckProcessor>();
+
 var host_app = builder.Build();
 
 // Apply migrations at start so the worker updates the dwh-db schema
