@@ -166,3 +166,51 @@ public class WyscoutPlayerDto
     public int? CurrentTeamId { get; set; }
 }
 
+/// <summary>
+/// A nested Wyscout "teamsData" object inside a match.json
+/// </summary>
+public class WyscoutMatchTeam
+{
+    [JsonPropertyName("teamId")]
+    public int TeamId { get; set; }
+
+    /// <summary>
+    /// 'home' or 'away'
+    /// </summary>
+    [JsonPropertyName("side")]
+    public string? Side { get; set; }
+
+    /// <summary>
+    /// Full-time goals scored by this side
+    /// </summary>
+    [JsonPropertyName("score")]
+    public int Score { get; set; }
+}
+
+/// <summary>
+/// One entry of matches.json.
+/// </summary>
+public class WyscoutMatchDto
+{
+    [JsonPropertyName("wyId")]
+    public int WyId { get; set; }
+
+    [JsonPropertyName("competitionId")]
+    public int CompetitionId { get; set; }
+
+    /// <summary>
+    /// Kick-off in UTC: "2018-05-13 14:00:00"
+    /// </summary>
+    [JsonPropertyName("dateutc")]
+    public string? DateUtc { get; set; }
+
+    [JsonPropertyName("gameweek")]
+    public int? Gameweek { get; set; }
+
+    /// <summary>
+    /// Map keyed by stringified team id
+    /// One home entry and one away entry
+    /// </summary>
+    [JsonPropertyName("teamsData")]
+    public Dictionary<string, WyscoutMatchTeam>? TeamsData { get; set; }
+}

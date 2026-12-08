@@ -3,6 +3,7 @@ using System.Text.Json;
 using DataProcessor.Model;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
+using RabbitMQ.Client.Exceptions;
 
 namespace DataProcessor;
 
@@ -60,6 +61,12 @@ public class Worker : BackgroundService
         var consumer = new AsyncEventingBasicConsumer(_channel);
         consumer.ReceivedAsync += async (_, ea) =>
         {
+            if (stoppingToken.IsCancellationRequested)
+            {
+                _logger.LogInformation("Cancellation requested, skipping message.");
+                return;
+            }
+
             try
             {
                 var json = Encoding.UTF8.GetString(ea.Body.ToArray());
@@ -94,11 +101,21 @@ public class Worker : BackgroundService
 
                 await _channel!.BasicAckAsync(ea.DeliveryTag, multiple: false);
             }
+            catch(Exception ex) when (ex is OperationCanceledException or AlreadyClosedException && stoppingToken.IsCancellationRequested)
+            {
+                _logger.LogInformation("Cancellation requested, skipping message.");
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to process message; re-queueing.");
-                // TEST: requeue so no data is lost while testing.
-                await _channel!.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: true);
+                try
+                {
+                    await _channel!.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: true);
+                }
+                catch (Exception nackEx)
+                {
+                    _logger.LogWarning(nackEx, "Could not nack message, it will redeliver on reconnect.");
+                }   
             }
         };
 

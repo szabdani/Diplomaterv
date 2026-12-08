@@ -154,4 +154,56 @@ public class PayloadExtractionTests
         Assert.Equal(4502, dtos[0].CurrentTeamId);
     }
 
+    // -----------------------------------------------------------------
+    // dim_match
+    // -----------------------------------------------------------------
+
+    [Fact]
+    public void ExtractArray_reads_matches_from_payload_matches()
+    {
+        // The scraper wraps each competition's matches under payload.matches, with
+        // teamsData as a map keyed by stringified team id.
+        var doc = new BsonDocument
+        {
+            { "_id", "wyscout:matches:matches_England" },
+            { "source", "wyscout" },
+            { "entity_type", "matches" },
+            {
+                "payload", new BsonDocument
+                {
+                    { "competition", "England" },
+                    {
+                        "matches", new BsonArray
+                        {
+                            new BsonDocument
+                            {
+                                { "wyId", 2500089 },
+                                { "competitionId", 364 },
+                                { "dateutc", "2018-05-13 14:00:00" },
+                                { "gameweek", 38 },
+                                {
+                                    "teamsData", new BsonDocument
+                                    {
+                                        { "1646", new BsonDocument { { "teamId", 1646 }, { "side", "home" }, { "score", 1 } } },
+                                        { "1659", new BsonDocument { { "teamId", 1659 }, { "side", "away" }, { "score", 2 } } },
+                                    }
+                                },
+                            },
+                        }
+                    },
+                }
+            },
+        };
+
+        var dtos = ClaimCheckProcessor.ExtractArray<WyscoutMatchDto>(doc, "matches");
+
+        Assert.Single(dtos);
+        Assert.Equal(2500089, dtos[0].WyId);
+        Assert.Equal(364, dtos[0].CompetitionId);
+        Assert.Equal(38, dtos[0].Gameweek);
+        Assert.Equal(1646, DimensionMapper.WyTeamIdForSide(dtos[0], "home"));
+        Assert.Equal(1659, DimensionMapper.WyTeamIdForSide(dtos[0], "away"));
+        Assert.Equal((short)1, DimensionMapper.ScoreForSide(dtos[0], "home"));
+        Assert.Equal((short)2, DimensionMapper.ScoreForSide(dtos[0], "away"));
+    }
 }

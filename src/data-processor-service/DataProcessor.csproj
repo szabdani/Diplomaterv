@@ -18,5 +18,6 @@
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.0" />
     <PackageReference Include="RabbitMQ.Client" Version="7.0.0" />
     <InternalsVisibleTo Include="DataProcessor.Tests" />
+    <PackageReference Include="SharpCompress" Version="0.48.0" />
   </ItemGroup>
 </Project>

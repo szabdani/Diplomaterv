@@ -42,6 +42,7 @@ public class ClaimCheckProcessor
             ("wyscout", "competitions")  => await UpsertCompetitionsAsync(rawDocument, ct),
             ("wyscout", "teams")         => await UpsertTeamsAsync(rawDocument, ct),
             ("wyscout", "players_batch") => await UpsertPlayersAsync(rawDocument, ct),
+            ("wyscout", "matches")       => await UpsertMatchesAsync(rawDocument, ct),
             _ => 0, // other sources/entities handled in later ETL steps
         };
     }
@@ -68,6 +69,53 @@ public class ClaimCheckProcessor
         // on the DTOs rather than hand-reading BSON field by field.
         string json = items.ToJson();
         return JsonSerializer.Deserialize<List<T>>(json, JsonOptions) ?? new List<T>();
+    }
+
+    // =====================================================================
+    // Foreign key resolution
+    // =====================================================================
+
+    /// <summary>
+    /// Returns the dim_position surrogate key for a Wyscout role
+    /// </summary>
+    private async Task<int?> ResolvePositionIdAsync(WyscoutRole? role, CancellationToken ct)
+    {
+        var mapped = DimensionMapper.ToDimPosition(role);
+        if (mapped is null)
+            return null;
+
+        var existing = await _db.Positions
+            .FirstOrDefaultAsync(p => p.WyPositionCode == mapped.WyPositionCode, ct);
+        if (existing is not null)
+            return existing.PositionId;
+
+        _db.Positions.Add(mapped);
+        // Flush so the identity key is generated and can be referenced by the player.
+        await _db.SaveChangesAsync(ct);
+        return mapped.PositionId;
+    }
+
+    /// <summary>
+    /// Resolves a Wyscout team id to its dim_team surrogate key
+    /// </summary>
+    private async Task<int?> ResolveTeamIdAsync(int? wyTeamId, CancellationToken ct)
+    {
+        if (wyTeamId is null or 0)
+            return null;
+
+        var team = await _db.Teams
+            .FirstOrDefaultAsync(t => t.WyTeamId == wyTeamId, ct);
+        return team?.TeamId;
+    }
+
+    /// <summary>
+    /// Resolves a Wyscout competition id to its dim_competition surrogate key
+    /// </summary>
+    private async Task<int?> ResolveCompetitionIdAsync(int wyCompetitionId, CancellationToken ct)
+    {
+        var competition = await _db.Competitions
+            .FirstOrDefaultAsync(c => c.WyCompetitionId == wyCompetitionId, ct);
+        return competition?.CompetitionId;
     }
 
     // =====================================================================
@@ -142,43 +190,6 @@ public class ClaimCheckProcessor
         return affected;
     }
 
-    // =====================================================================
-    // dim_player helpers
-    // =====================================================================
-
-    /// <summary>
-    /// Returns the dim_position surrogate key for a Wyscout role
-    /// </summary>
-    private async Task<int?> ResolvePositionIdAsync(WyscoutRole? role, CancellationToken ct)
-    {
-        var mapped = DimensionMapper.ToDimPosition(role);
-        if (mapped is null)
-            return null;
-
-        var existing = await _db.Positions
-            .FirstOrDefaultAsync(p => p.WyPositionCode == mapped.WyPositionCode, ct);
-        if (existing is not null)
-            return existing.PositionId;
-
-        _db.Positions.Add(mapped);
-        // Flush so the identity key is generated and can be referenced by the player.
-        await _db.SaveChangesAsync(ct);
-        return mapped.PositionId;
-    }
-
-    /// <summary>
-    /// Resolves a Wyscout team id to its dim_team surrogate key
-    /// </summary>
-    private async Task<int?> ResolveTeamIdAsync(int? wyTeamId, CancellationToken ct)
-    {
-        if (wyTeamId is null or 0)
-            return null;
-
-        var team = await _db.Teams
-            .FirstOrDefaultAsync(t => t.WyTeamId == wyTeamId, ct);
-        return team?.TeamId;
-    }
-
     // -----------------------------------------------------------------
     // dim_player (+ dim_position)
     // -----------------------------------------------------------------
@@ -228,4 +239,55 @@ public class ClaimCheckProcessor
         return affected;
     }
 
+    // -----------------------------------------------------------------
+    // dim_match
+    // -----------------------------------------------------------------
+
+    private async Task<int> UpsertMatchesAsync(BsonDocument rawDocument, CancellationToken ct)
+    {
+        var dtos = ExtractArray<WyscoutMatchDto>(rawDocument, "matches");
+        int affected = 0;
+        int skipped = 0;
+
+        foreach (var dto in dtos)
+        {
+            // The match belongs to the dwh only if its competition was loaded (one of the five domestic leagues)
+            var competitionId = await ResolveCompetitionIdAsync(dto.CompetitionId, ct);
+            if (competitionId is null)
+            {
+                skipped++;
+                continue;
+            }
+
+            var mapped = DimensionMapper.ToDimMatch(dto);
+            mapped.CompetitionId = competitionId;
+            mapped.HomeTeamId = await ResolveTeamIdAsync(DimensionMapper.WyTeamIdForSide(dto, "home"), ct);
+            mapped.AwayTeamId = await ResolveTeamIdAsync(DimensionMapper.WyTeamIdForSide(dto, "away"), ct);
+
+            var existing = await _db.Matches
+                .FirstOrDefaultAsync(m => m.WyMatchId == mapped.WyMatchId, ct);
+
+            if (existing is null)
+            {
+                _db.Matches.Add(mapped);
+            }
+            else
+            {
+                existing.CompetitionId = mapped.CompetitionId;
+                existing.HomeTeamId = mapped.HomeTeamId;
+                existing.AwayTeamId = mapped.AwayTeamId;
+                existing.MatchDate = mapped.MatchDate;
+                existing.Gameweek = mapped.Gameweek;
+                existing.HomeScore = mapped.HomeScore;
+                existing.AwayScore = mapped.AwayScore;
+            }
+            affected++;
+        }
+
+        await _db.SaveChangesAsync(ct);
+        _logger.LogInformation(
+            "dim_match: upserted {Count} league matches ({Skipped} out-of-scope matches skipped)",
+            affected, skipped);
+        return affected;
+    }
 }
