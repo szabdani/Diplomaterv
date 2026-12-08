@@ -7,7 +7,7 @@ namespace DataProcessor.Tests;
 /// <summary>
 /// Pure unit tests for the Wyscout fact_match_event to DTO mapping
 /// </summary>
-public class MatchEventMapperTest
+public class MatchEventMapperTests
 {
    // ---------- event position / tag helpers ----------
 

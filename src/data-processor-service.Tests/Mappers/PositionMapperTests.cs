@@ -7,7 +7,7 @@ namespace DataProcessor.Tests;
 /// <summary>
 /// Pure unit tests for the Wyscout dim_position to DTO mapping
 /// </summary>
-public class PositionMapperTest
+public class PositionMapperTests
 {
     [Fact]
     public void ToDimPosition_maps_code_name_and_coarse_group()

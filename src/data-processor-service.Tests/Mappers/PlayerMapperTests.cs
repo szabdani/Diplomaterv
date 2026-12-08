@@ -7,7 +7,7 @@ namespace DataProcessor.Tests;
 /// <summary>
 /// Pure unit tests for the Wyscout dim_player to DTO mapping
 /// </summary>
-public class PlayerMapperTest
+public class PlayerMapperTests
 {
    // ---------- full name composition ----------
 

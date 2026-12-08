@@ -7,7 +7,7 @@ namespace DataProcessor.Tests;
 /// <summary>
 /// Pure unit tests for the Wyscout dim_team to DTO mapping
 /// </summary>
-public class TeamMapperTest
+public class TeamMapperTests
 {
     [Theory]
     [InlineData("club", true)]

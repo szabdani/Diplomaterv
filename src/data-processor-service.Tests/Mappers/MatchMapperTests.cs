@@ -7,7 +7,7 @@ namespace DataProcessor.Tests;
 /// <summary>
 /// Pure unit tests for the Wyscout dim_match to DTO mapping
 /// </summary>
-public class MatchMapperTest
+public class MatchMapperTests
 {
    // ---------- match date parsing ----------
 
