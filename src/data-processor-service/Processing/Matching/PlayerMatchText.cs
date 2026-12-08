@@ -9,17 +9,6 @@ namespace DataProcessor.Processing.Matching;
 /// </summary>
 public class PlayerMatchText
 {
-    public int PlayerId { get; }
-    public string Method { get; }
-    public double Confidence { get; }
-
-    public PlayerMatchText(int playerId, string method, double confidence)
-    {
-        PlayerId = playerId;
-        Method = method;
-        Confidence = confidence;
-    }
-
     private static readonly Regex UnicodeEscape = new(@"\\u([0-9a-fA-F]{4})", RegexOptions.Compiled);
     private static readonly Regex NonAlphanumeric = new(@"[^a-z0-9\s]", RegexOptions.Compiled);
     private static readonly Regex Whitespace = new(@"\s+", RegexOptions.Compiled);

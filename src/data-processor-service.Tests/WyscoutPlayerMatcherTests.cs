@@ -12,7 +12,9 @@ public class WyscoutPlayerMatcherTests
     private sealed record FakePlayer(
         int PlayerId, string FullName, string? ShortName, DateOnly? DateOfBirth) : IPlayerMatchCandidate;
 
-    /// <summary>A small, realistic Wyscout-style index with a few tricky names.</summary>
+    /// <summary>
+    /// A small, realistic Wyscout-style index with a few tricky names
+    /// </summary>
     private static WyscoutPlayerMatcher BuildIndex() => new(new IPlayerMatchCandidate[]
     {
         new FakePlayer(1, "Roman Weidenfeller", "R. Weidenfeller", new DateOnly(1980, 8, 6)),

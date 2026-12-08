@@ -2,19 +2,9 @@ using System.Text.Json.Serialization;
 
 namespace DataProcessor.Processing;
 
-/// <summary>
 /// DTOs that mirror the raw Wyscout JSON stored in MongoDB
 /// Only the fields that are used in the ETL are declared
 /// The worker reads the wrapped payload.items into these DTOs
-/// </summary>
-public class WyscoutDtos
-{
-    [JsonPropertyName("items")]
-    public List<WyscoutCompetitionDto>? Competitions { get; set; }
-
-    [JsonPropertyName("teams")]
-    public List<WyscoutTeamDto>? Teams { get; set; }
-}
 
 /// <summary>
 /// A nested Wyscout "area" object (country), present on both competitions and teams

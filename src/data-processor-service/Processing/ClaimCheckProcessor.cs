@@ -3,6 +3,7 @@ using DataProcessor.Model;
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
 using DataProcessor.Processing.Mappers;
+using DataProcessor.Processing.Matching;
 
 namespace DataProcessor.Processing;
 
@@ -18,16 +19,21 @@ public class ClaimCheckProcessor
 {
     private readonly FootballDwhContext _db;
     private readonly ILogger<ClaimCheckProcessor> _logger;
+    private readonly PlayerMatchIndex _playerMatchIndex;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
     };
 
-    public ClaimCheckProcessor(FootballDwhContext db, ILogger<ClaimCheckProcessor> logger)
+    public ClaimCheckProcessor(
+        FootballDwhContext db,
+        ILogger<ClaimCheckProcessor> logger,
+        PlayerMatchIndex PlayerMatchIndex)
     {
         _db = db;
         _logger = logger;
+        _playerMatchIndex = PlayerMatchIndex;
     }
 
     /// <summary>
@@ -44,6 +50,7 @@ public class ClaimCheckProcessor
             ("wyscout", "players_batch") => await UpsertPlayersAsync(rawDocument, ct),
             ("wyscout", "matches")       => await UpsertMatchesAsync(rawDocument, ct),
             ("wyscout", "match_events")  => await UpsertMatchEventsAsync(rawDocument, ct),
+            ("transfermarkt", "player_details")  => await UpsertPlayerDetailsAsync(rawDocument, ct),
             _ => 0, // other sources/entities handled in later ETL steps
         };
     }
@@ -71,6 +78,22 @@ public class ClaimCheckProcessor
         string json = items.ToJson();
         return JsonSerializer.Deserialize<List<T>>(json, JsonOptions) ?? new List<T>();
     }
+
+    /// <summary>
+    /// Deserializes the whole payload object into one DTO
+    /// Transfermarkt data is stored as a single object, so this is used instead of ExtractArray
+    /// Returns null if the payload is missing.
+    /// </summary>
+    internal static T? ExtractObject<T>(BsonDocument rawDocument)
+    {
+        var payload = rawDocument.GetValue("payload", BsonNull.Value);
+        if (payload is not BsonDocument payloadDoc)
+            return default;
+
+        string json = payloadDoc.ToJson();
+        return JsonSerializer.Deserialize<T>(json, JsonOptions);
+    }
+
 
     // =====================================================================
     // Foreign key resolution
@@ -191,9 +214,9 @@ public class ClaimCheckProcessor
         return affected;
     }
 
-    // -----------------------------------------------------------------
+    // =====================================================================
     // dim_player (+ dim_position)
-    // -----------------------------------------------------------------
+    // =====================================================================
 
     private async Task<int> UpsertPlayersAsync(BsonDocument rawDocument, CancellationToken ct)
     {
@@ -240,9 +263,9 @@ public class ClaimCheckProcessor
         return affected;
     }
 
-    // -----------------------------------------------------------------
+    // =====================================================================
     // dim_match
-    // -----------------------------------------------------------------
+    // =====================================================================
 
     private async Task<int> UpsertMatchesAsync(BsonDocument rawDocument, CancellationToken ct)
     {
@@ -292,9 +315,9 @@ public class ClaimCheckProcessor
         return affected;
     }
 
-    // -----------------------------------------------------------------
+    // =====================================================================
     // fact_match_event
-    // -----------------------------------------------------------------
+    // =====================================================================
     private async Task<int> UpsertMatchEventsAsync(BsonDocument rawDocument, CancellationToken ct)
     {
         var dtos = ExtractArray<WyscoutEventDto>(rawDocument, "events");
@@ -387,5 +410,57 @@ public class ClaimCheckProcessor
         return await _db.Teams
             .Where(t => t.WyTeamId != null && wyIds.Contains(t.WyTeamId.Value))
             .ToDictionaryAsync(t => t.WyTeamId!.Value, t => t.TeamId, ct);
+    }
+
+    // =====================================================================
+    // Transfermarkt enrichment + facts (market value, transfers, injuries)
+    // =====================================================================
+    private async Task<int> UpsertPlayerDetailsAsync(BsonDocument rawDocument, CancellationToken ct)
+    {
+        var dto = ExtractObject<TransfermarktPlayerDto>(rawDocument);
+        if (dto is null)
+            return 0;
+
+        // Resolve the TM player to a dim_player by name + date of birth
+        // Players not in Wyscout are out of scope, so skip them rather than creating a new dim_player row
+        var matcher = await _playerMatchIndex.GetAsync(ct);
+        var dob = TransfermarktDates.ParseDate(dto.Profile?.DateOfBirth);
+        var match = matcher.Match(dto.PlayerName, dob);
+        if (match is null)
+        {
+            _logger.LogDebug("transfermarkt/player_details: no Wyscout match for '{Name}' (tm_id={TmId})",
+                dto.PlayerName, dto.TmPlayerId);
+            return 0;
+        }
+
+        int playerId = match.PlayerId;
+
+        // Enrich the player's null fields from the richer TM profile and set tm_player_id
+        var player = await _db.Players.FirstOrDefaultAsync(p => p.PlayerId == playerId, ct);
+        if (player is not null)
+            PlayerEnrichment.Enrich(player, dto);
+
+        // Build the in-scope fact rows
+        var marketValues = MarketValueMapper.ToFactMarketValues(playerId, dto);
+        var transfers = TransferMapper.ToFactTransfers(playerId, dto);
+        var injuries = InjuryMapper.ToFactInjuries(playerId, dto);
+
+        // Idempotent reload: clear this player's TM facts, then insert the current set
+        await _db.MarketValues.Where(f => f.PlayerId == playerId).ExecuteDeleteAsync(ct);
+        await _db.Transfers.Where(f => f.PlayerId == playerId).ExecuteDeleteAsync(ct);
+        await _db.Injuries.Where(f => f.PlayerId == playerId).ExecuteDeleteAsync(ct);
+
+        _db.MarketValues.AddRange(marketValues);
+        _db.Transfers.AddRange(transfers);
+        _db.Injuries.AddRange(injuries);
+
+        await _db.SaveChangesAsync(ct);
+
+        int affected = marketValues.Count + transfers.Count + injuries.Count;
+        _logger.LogDebug(
+            "transfermarkt/player_details: enriched player {PlayerId} ({Method}), " +
+            "{Mv} market values, {Tr} transfers, {Inj} injuries",
+            playerId, match.Method, marketValues.Count, transfers.Count, injuries.Count);
+        return affected;
     }
 }

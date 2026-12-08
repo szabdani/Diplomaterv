@@ -32,6 +32,9 @@ builder.Services.AddHostedService<Worker>();
 // Scoped one ClaimCheckProcessor per message-processing scope.
 builder.Services.AddScoped<DataProcessor.Processing.ClaimCheckProcessor>();
 
+// Singleton: the Wyscout player match index is built once and reused across all TM messages
+builder.Services.AddSingleton<DataProcessor.Processing.Matching.PlayerMatchIndex>();
+
 var host_app = builder.Build();
 
 // Apply migrations at start so the worker updates the dwh-db schema

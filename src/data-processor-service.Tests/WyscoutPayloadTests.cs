@@ -8,9 +8,9 @@ namespace DataProcessor.Tests;
 /// <summary>
 /// Tests that the processor correctly extracts the raw Wyscout array from the
 /// MongoDB document shape the scraper produces (payload.items), and degrades
-/// gracefully when the document is shaped unexpectedly (schema drift).
+/// gracefully when the document is shaped unexpectedly (schema drift)
 /// </summary>
-public class PayloadExtractionTests
+public class WyscoutPayloadTests
 {
     /// <summary>
     /// Builds a document like the scraper's: { _id, source, entity_type, payload: { items: [...] } }
