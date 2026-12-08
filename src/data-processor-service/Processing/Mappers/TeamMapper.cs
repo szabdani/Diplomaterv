@@ -1,6 +1,6 @@
 using DataProcessor.Model;
 
-namespace DataProcessor.Processing;
+namespace DataProcessor.Processing.Mappers;
 
 /// <summary>
 /// Pure mapping from a raw Wyscout team DTO to a dim_team entity

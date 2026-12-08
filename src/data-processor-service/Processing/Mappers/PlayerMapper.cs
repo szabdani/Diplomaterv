@@ -1,6 +1,6 @@
 using DataProcessor.Model;
 
-namespace DataProcessor.Processing;
+namespace DataProcessor.Processing.Mappers;
 
 /// <summary>
 /// Pure mapping from a raw Wyscout player DTO to dim_player entity
@@ -76,6 +76,7 @@ public static class PlayerMapper
         WeightKg = dto.Weight is > 0 ? dto.Weight : null,
         PositionId = null,
         CurrentTeamId = null,
+        TmPlayerId = null,
         CapMatched = false,
     };
 }

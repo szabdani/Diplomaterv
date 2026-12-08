@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace DataProcessor.Processing;
+namespace DataProcessor.Processing.Mappers;
 
 /// <summary>
 /// Shared text-hygiene helpers for the Wyscout payloads

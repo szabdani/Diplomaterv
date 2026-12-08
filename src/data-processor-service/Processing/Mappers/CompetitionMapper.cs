@@ -1,6 +1,6 @@
 using DataProcessor.Model;
 
-namespace DataProcessor.Processing;
+namespace DataProcessor.Processing.Mappers;
 
 /// <summary>
 /// Pure mapping from a raw Wyscout competition DTO to a dim_competition entity

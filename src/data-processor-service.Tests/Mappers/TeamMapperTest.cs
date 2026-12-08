@@ -1,4 +1,5 @@
 using DataProcessor.Processing;
+using DataProcessor.Processing.Mappers;
 using Xunit;
 
 namespace DataProcessor.Tests;

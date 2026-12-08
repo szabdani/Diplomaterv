@@ -1,6 +1,6 @@
 using DataProcessor.Model;
 
-namespace DataProcessor.Processing;
+namespace DataProcessor.Processing.Mappers;
 
 /// <summary>
 /// Pure mapping from a raw Wyscout match DTO to dim_match

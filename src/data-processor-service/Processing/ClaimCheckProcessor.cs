@@ -2,14 +2,14 @@ using System.Text.Json;
 using DataProcessor.Model;
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
-using Microsoft.Extensions.Logging;
+using DataProcessor.Processing.Mappers;
 
 namespace DataProcessor.Processing;
 
 /// <summary>
 /// Turns a resolved MongoDB raw document into warehouse rows
 /// Dispatches on the (source, entity_type) pair and, parses the raw payload, 
-/// maps it with DimensionMapper, and upserts it into the dwh via EF Core
+/// maps it with each Mapper, and upserts it into the dwh via EF Core
 ///
 /// Upserts are keyed on the Wyscout natural key (wy_*_id), so re-running the
 /// scraper or re-processing a message is idempotent

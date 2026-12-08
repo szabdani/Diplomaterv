@@ -1,4 +1,5 @@
 using DataProcessor.Processing;
+using DataProcessor.Processing.Mappers;
 using Xunit;
 
 namespace DataProcessor.Tests;
@@ -97,6 +98,7 @@ public class PlayerMapperTest
         // Surrogate FKs are resolved by the processor, not the pure mapper.
         Assert.Null(dim.PositionId);
         Assert.Null(dim.CurrentTeamId);
+        Assert.Null(dim.TmPlayerId);
         Assert.False(dim.CapMatched);
     }
 

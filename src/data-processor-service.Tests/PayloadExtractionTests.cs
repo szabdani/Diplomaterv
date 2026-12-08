@@ -1,4 +1,5 @@
 using DataProcessor.Processing;
+using DataProcessor.Processing.Mappers;
 using MongoDB.Bson;
 using Xunit;
 
