@@ -201,10 +201,10 @@ public class PayloadExtractionTests
         Assert.Equal(2500089, dtos[0].WyId);
         Assert.Equal(364, dtos[0].CompetitionId);
         Assert.Equal(38, dtos[0].Gameweek);
-        Assert.Equal(1646, DimensionMapper.WyTeamIdForSide(dtos[0], "home"));
-        Assert.Equal(1659, DimensionMapper.WyTeamIdForSide(dtos[0], "away"));
-        Assert.Equal((short)1, DimensionMapper.ScoreForSide(dtos[0], "home"));
-        Assert.Equal((short)2, DimensionMapper.ScoreForSide(dtos[0], "away"));
+        Assert.Equal(1646, MatchMapper.WyTeamIdForSide(dtos[0], "home"));
+        Assert.Equal(1659, MatchMapper.WyTeamIdForSide(dtos[0], "away"));
+        Assert.Equal((short)1, MatchMapper.ScoreForSide(dtos[0], "home"));
+        Assert.Equal((short)2, MatchMapper.ScoreForSide(dtos[0], "away"));
     }
 
     [Fact]

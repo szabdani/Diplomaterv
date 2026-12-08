@@ -81,7 +81,7 @@ public class ClaimCheckProcessor
     /// </summary>
     private async Task<int?> ResolvePositionIdAsync(WyscoutRole? role, CancellationToken ct)
     {
-        var mapped = DimensionMapper.ToDimPosition(role);
+        var mapped = PlayerMapper.ToDimPosition(role);
         if (mapped is null)
             return null;
 
@@ -131,10 +131,10 @@ public class ClaimCheckProcessor
         foreach (var dto in dtos)
         {
             // Drop international competitions
-            if (!DimensionMapper.IsInScope(dto))
+            if (!CompetitionMapper.IsInScope(dto))
                 continue; 
 
-            var mapped = DimensionMapper.ToDimCompetition(dto);
+            var mapped = CompetitionMapper.ToDimCompetition(dto);
             var existing = await _db.Competitions
                 .FirstOrDefaultAsync(c => c.WyCompetitionId == mapped.WyCompetitionId, ct);
 
@@ -167,10 +167,10 @@ public class ClaimCheckProcessor
         foreach (var dto in dtos)
         {
             // Drop national teams
-            if (!DimensionMapper.IsInScope(dto))
+            if (!TeamMapper.IsInScope(dto))
                 continue;
 
-            var mapped = DimensionMapper.ToDimTeam(dto);
+            var mapped = TeamMapper.ToDimTeam(dto);
             var existing = await _db.Teams
                 .FirstOrDefaultAsync(t => t.WyTeamId == mapped.WyTeamId, ct);
 
@@ -202,7 +202,7 @@ public class ClaimCheckProcessor
 
         foreach (var dto in dtos)
         {
-            var mapped = DimensionMapper.ToDimPlayer(dto);
+            var mapped = PlayerMapper.ToDimPlayer(dto);
 
             // Resolve the coarse Wyscout position to a dim_position surrogate
             // Creates the four GK/DF/MD/FW rows the first time each is seen.
@@ -260,10 +260,10 @@ public class ClaimCheckProcessor
                 continue;
             }
 
-            var mapped = DimensionMapper.ToDimMatch(dto);
+            var mapped = MatchMapper.ToDimMatch(dto);
             mapped.CompetitionId = competitionId;
-            mapped.HomeTeamId = await ResolveTeamIdAsync(DimensionMapper.WyTeamIdForSide(dto, "home"), ct);
-            mapped.AwayTeamId = await ResolveTeamIdAsync(DimensionMapper.WyTeamIdForSide(dto, "away"), ct);
+            mapped.HomeTeamId = await ResolveTeamIdAsync(MatchMapper.WyTeamIdForSide(dto, "home"), ct);
+            mapped.AwayTeamId = await ResolveTeamIdAsync(MatchMapper.WyTeamIdForSide(dto, "away"), ct);
 
             var existing = await _db.Matches
                 .FirstOrDefaultAsync(m => m.WyMatchId == mapped.WyMatchId, ct);
@@ -334,7 +334,7 @@ public class ClaimCheckProcessor
             int? playerId = dto.PlayerId is int wp && playerMap.TryGetValue(wp, out var p) ? p : null;
             int? teamId = dto.TeamId is int wt && teamMap.TryGetValue(wt, out var t) ? t : null;
 
-            rows.Add(DimensionMapper.ToFactMatchEvent(
+            rows.Add(MatchEventMapper.ToFactMatchEvent(
                 dto, match.MatchId, playerId, teamId, eventTypeId, subEventTypeId));
         }
 
