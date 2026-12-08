@@ -161,8 +161,8 @@ public class PayloadExtractionTests
     [Fact]
     public void ExtractArray_reads_matches_from_payload_matches()
     {
-        // The scraper wraps each competition's matches under payload.matches, with
-        // teamsData as a map keyed by stringified team id.
+        // The scraper wraps each competition's matches under payload.matches, 
+        // with teamsData as a map keyed by stringified team id.
         var doc = new BsonDocument
         {
             { "_id", "wyscout:matches:matches_England" },
@@ -205,5 +205,76 @@ public class PayloadExtractionTests
         Assert.Equal(1659, DimensionMapper.WyTeamIdForSide(dtos[0], "away"));
         Assert.Equal((short)1, DimensionMapper.ScoreForSide(dtos[0], "home"));
         Assert.Equal((short)2, DimensionMapper.ScoreForSide(dtos[0], "away"));
+    }
+
+    [Fact]
+    public void ExtractArray_reads_events_from_payload_events()
+    {
+        // The scraper groups events by matchId under payload.events
+        // The second event is an Offside with an empty-string subEventId, which must parse to null
+        var doc = new BsonDocument
+        {
+            { "_id", "wyscout:match_events:match_2499719" },
+            { "source", "wyscout" },
+            { "entity_type", "match_events" },
+            {
+                "payload", new BsonDocument
+                {
+                    { "competition", "England" },
+                    { "matchId", 2499719 },
+                    {
+                        "events", new BsonArray
+                        {
+                            new BsonDocument
+                            {
+                                { "id", 177959171L },
+                                { "matchId", 2499719 },
+                                { "playerId", 25413 },
+                                { "teamId", 1609 },
+                                { "eventId", 8 },
+                                { "subEventId", 85 },
+                                { "matchPeriod", "1H" },
+                                { "eventSec", 2.75 },
+                                { "positions", new BsonArray
+                                    {
+                                        new BsonDocument { { "x", 49 }, { "y", 49 } },
+                                        new BsonDocument { { "x", 31 }, { "y", 78 } },
+                                    }
+                                },
+                                { "tags", new BsonArray { new BsonDocument { { "id", 1801 } } } },
+                            },
+                            new BsonDocument
+                            {
+                                { "id", 177959999L },
+                                { "matchId", 2499719 },
+                                { "playerId", 0 },          // non-player event
+                                { "teamId", 1609 },
+                                { "eventId", 6 },
+                                { "subEventId", "" },       // Offside empty string -> null
+                                { "matchPeriod", "2H" },
+                                { "eventSec", 120.0 },
+                                { "positions", new BsonArray { new BsonDocument { { "x", 60 }, { "y", 40 } } } },
+                                { "tags", new BsonArray() },
+                            },
+                        }
+                    },
+                }
+            },
+        };
+
+        var dtos = ClaimCheckProcessor.ExtractArray<WyscoutEventDto>(doc, "events");
+
+        Assert.Equal(2, dtos.Count);
+        Assert.Equal(177959171L, dtos[0].Id);
+        Assert.Equal(8, dtos[0].EventId);
+        Assert.Equal(85, dtos[0].SubEventId);
+        Assert.Equal(25413, dtos[0].PlayerId);
+        Assert.Equal(2, dtos[0].Positions!.Count);
+        // Offside: empty-string subEventId parses to null at the DTO level.
+        // playerId 0 stays 0 here; the processor resolves it to a null player_id
+        // because no dim_player has wy_player_id 0.
+        Assert.Equal(6, dtos[1].EventId);
+        Assert.Null(dtos[1].SubEventId);
+        Assert.Equal(0, dtos[1].PlayerId);
     }
 }

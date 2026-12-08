@@ -1,10 +1,12 @@
 using System.Text;
 using System.Text.Json;
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using DataProcessor.Model;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
-
+    
 namespace DataProcessor;
 
 /// <summary>
@@ -18,6 +20,11 @@ public class Worker : BackgroundService
     private readonly ILogger<Worker> _logger;
     private readonly RawDocumentStore _rawStore;
     private readonly IServiceScopeFactory _scopeFactory;
+    private long _processedCount = 0;
+
+    // Per-(source/entity) tally and active processing time for the shutdown summary
+    private readonly ConcurrentDictionary<string, (long Messages, long Rows)> _stats = new();
+    private long _activeTicks; // total Stopwatch ticks spent inside ProcessAsync
 
     private IConnection? _connection;
     private IChannel? _channel;
@@ -91,15 +98,43 @@ public class Worker : BackgroundService
                     using var scope = _scopeFactory.CreateScope();
                     var processor = scope.ServiceProvider.GetRequiredService<Processing.ClaimCheckProcessor>();
 
+                    var sw = Stopwatch.StartNew();
                     int affectedRows = await processor.ProcessAsync(msg.Source, msg.EntityType, doc, stoppingToken);
+                    sw.Stop();
 
-                    // Log the number of affected rows in the dimension tables for visibility.
-                    _logger.LogInformation(
-                        "Processed {Source}/{Entity} id={Id} ({affectedRows} dim rows affected).",
-                        msg.Source, msg.EntityType, msg.DocumentId, affectedRows);
+                    // Accumulate active processing time
+                    Interlocked.Add(ref _activeTicks, sw.ElapsedTicks);
+
+                    // Tally messages and rows per source/entity for the summary
+                    var key = $"{msg.Source}/{msg.EntityType}";
+                    _stats.AddOrUpdate(
+                        key,
+                        _ => (1, affectedRows),
+                        (_, cur) => (cur.Messages + 1, cur.Rows + affectedRows));
+
+                    if(affectedRows > 0)
+                    {
+                        // Log the number of affected rows in the tables for visibility.
+                        _logger.LogInformation(
+                            "Processed {Source}/{Entity} id={Id} ({affectedRows} rows affected).",
+                            msg.Source, msg.EntityType, msg.DocumentId, affectedRows);
+                    }
+                    else
+                    {
+                        // Entity types not handled yet or out-of-scope batches.
+                        _logger.LogDebug(
+                            "Skipped {Source}/{Entity} id={Id} (not handled / out of scope)",
+                            msg.Source, msg.EntityType, msg.DocumentId);
+                    }
                 }
 
                 await _channel!.BasicAckAsync(ea.DeliveryTag, multiple: false);
+                
+                long total = Interlocked.Increment(ref _processedCount);
+                if (total % 200 == 0)
+                {
+                    _logger.LogInformation("Progress: {Total} messages processed so far", total);
+                }
             }
             catch(Exception ex) when (ex is OperationCanceledException or AlreadyClosedException && stoppingToken.IsCancellationRequested)
             {
@@ -128,8 +163,52 @@ public class Worker : BackgroundService
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
+        LogSummary();
+
         if (_channel is not null) await _channel.CloseAsync(cancellationToken);
         if (_connection is not null) await _connection.CloseAsync(cancellationToken);
         await base.StopAsync(cancellationToken);
+    }
+
+    private void LogSummary()
+    {
+        if(_stats.IsEmpty)
+        {
+            _logger.LogInformation("No messages processed.");
+            return;
+        }
+
+        long totalMessages = 0;
+        long totalRows = 0;
+
+        // Longest key width so the columns line up by width
+        int keyWidth = _stats.Keys.Max(k => k.Length);
+
+        var lines = new System.Text.StringBuilder();
+        lines.AppendLine();
+        lines.AppendLine("========================================================");
+        lines.AppendLine("[PROCESSING SUMMARY] Worker stopped. DWH load complete.");
+        lines.AppendLine("========================================================");
+        lines.AppendLine("Messages processed by type:");
+
+        foreach (var kv in _stats.OrderBy(k => k.Key))
+        {
+            totalMessages += kv.Value.Messages;
+            totalRows += kv.Value.Rows;
+            string note = kv.Value.Rows == 0 ? "  (not yet handled / out of scope)" : "";
+            lines.AppendLine(
+                $"  {kv.Key.PadRight(keyWidth)} : {kv.Value.Messages,8:N0} msg, {kv.Value.Rows,12:N0} rows{note}");
+        }
+
+        var active = TimeSpan.FromTicks(Interlocked.Read(ref _activeTicks));
+        int minutes = (int)active.TotalMinutes;
+        int seconds = active.Seconds;
+
+        lines.AppendLine("--------------------------------------------------------");
+        lines.AppendLine($"  {"Total".PadRight(keyWidth)} : {totalMessages,8:N0} msg, {totalRows,12:N0} rows");
+        lines.AppendLine($"Active uptime: {minutes} minute(s), {seconds} second(s)");
+        lines.AppendLine("========================================================");
+
+        _logger.LogInformation("{Summary}", lines.ToString());
     }
 }

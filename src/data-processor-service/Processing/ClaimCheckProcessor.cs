@@ -43,6 +43,7 @@ public class ClaimCheckProcessor
             ("wyscout", "teams")         => await UpsertTeamsAsync(rawDocument, ct),
             ("wyscout", "players_batch") => await UpsertPlayersAsync(rawDocument, ct),
             ("wyscout", "matches")       => await UpsertMatchesAsync(rawDocument, ct),
+            ("wyscout", "match_events")  => await UpsertMatchEventsAsync(rawDocument, ct),
             _ => 0, // other sources/entities handled in later ETL steps
         };
     }
@@ -150,7 +151,7 @@ public class ClaimCheckProcessor
         }
 
         await _db.SaveChangesAsync(ct);
-        _logger.LogInformation("dim_competition: upserted {Count} club competitions", affected);
+        _logger.LogDebug("dim_competition: upserted {Count} club competitions", affected);
         return affected;
     }
 
@@ -186,7 +187,7 @@ public class ClaimCheckProcessor
         }
 
         await _db.SaveChangesAsync(ct);
-        _logger.LogInformation("dim_team: upserted {Count} clubs", affected);
+        _logger.LogDebug("dim_team: upserted {Count} clubs", affected);
         return affected;
     }
 
@@ -235,7 +236,7 @@ public class ClaimCheckProcessor
         }
 
         await _db.SaveChangesAsync(ct);
-        _logger.LogInformation("dim_player: upserted {Count} players", affected);
+        _logger.LogDebug("dim_player: upserted {Count} players", affected);
         return affected;
     }
 
@@ -285,9 +286,106 @@ public class ClaimCheckProcessor
         }
 
         await _db.SaveChangesAsync(ct);
-        _logger.LogInformation(
+        _logger.LogDebug(
             "dim_match: upserted {Count} league matches ({Skipped} out-of-scope matches skipped)",
             affected, skipped);
         return affected;
+    }
+
+    // -----------------------------------------------------------------
+    // fact_match_event
+    // -----------------------------------------------------------------
+    private async Task<int> UpsertMatchEventsAsync(BsonDocument rawDocument, CancellationToken ct)
+    {
+        var dtos = ExtractArray<WyscoutEventDto>(rawDocument, "events");
+        if (dtos.Count == 0)
+            return 0;
+
+        // Every event in one claim-check belongs to the same match
+        // Resolve that match once abd if it is not in the dwh skip the whole batch
+        int wyMatchId = dtos[0].MatchId;
+        var match = await _db.Matches.FirstOrDefaultAsync(m => m.WyMatchId == wyMatchId, ct);
+        if (match is null)
+        {
+            _logger.LogDebug(
+                "fact_match_event: skipped {Count} events for out-of-scope match wy_match_id={WyMatchId}",
+                dtos.Count, wyMatchId);
+            return 0;
+        }
+
+        // Load the small, bounded dimension maps once (10 event types, 35 sub-events)
+        var eventTypeMap = await _db.EventTypes
+            .ToDictionaryAsync(e => e.WyEventTypeId, e => e.EventTypeId, ct);
+        var subEventTypeMap = await _db.SubEventTypes
+            .ToDictionaryAsync(s => s.WySubEventTypeId, s => s.SubEventTypeId, ct);
+
+        // Build player/team surrogate caches for only the ids present in this batch
+        // One query each, so there is no per-event database round-trip
+        var playerMap = await BuildPlayerMapAsync(dtos, ct);
+        var teamMap = await BuildTeamMapAsync(dtos, ct);
+
+        var rows = new List<FactMatchEvent>(dtos.Count);
+        foreach (var dto in dtos)
+        {
+            short? eventTypeId = eventTypeMap.TryGetValue(dto.EventId, out var et) ? et : null;
+            short? subEventTypeId = dto.SubEventId is int sid && subEventTypeMap.TryGetValue(sid, out var st)
+                ? st
+                : null;
+            int? playerId = dto.PlayerId is int wp && playerMap.TryGetValue(wp, out var p) ? p : null;
+            int? teamId = dto.TeamId is int wt && teamMap.TryGetValue(wt, out var t) ? t : null;
+
+            rows.Add(DimensionMapper.ToFactMatchEvent(
+                dto, match.MatchId, playerId, teamId, eventTypeId, subEventTypeId));
+        }
+
+        // Idempotent reload: clear this match's events, then bulk insert
+        // For ~2k rows per match this is far cheaper than a per-row upsert, and re-running
+        // the scraper simply replaces the match's events rather than duplicating.
+        await _db.MatchEvents.Where(e => e.MatchId == match.MatchId).ExecuteDeleteAsync(ct);
+        _db.MatchEvents.AddRange(rows);
+        await _db.SaveChangesAsync(ct);
+
+        _logger.LogDebug(
+            "fact_match_event: loaded {Count} events for match wy_match_id={WyMatchId}",
+            rows.Count, wyMatchId);
+        return rows.Count;
+    }
+
+    /// <summary>
+    /// Maps the player WyIDs in this batch to their dim_player keys
+    /// </summary>
+    private async Task<Dictionary<int, int>> BuildPlayerMapAsync(List<WyscoutEventDto> dtos, CancellationToken ct)
+    {
+        var wyIds = dtos
+            .Where(d => d.PlayerId is int)
+            .Select(d => d.PlayerId!.Value)
+            .Distinct()
+            .ToList();
+
+        if (wyIds.Count == 0)
+            return new Dictionary<int, int>();
+
+        return await _db.Players
+            .Where(p => p.WyPlayerId != null && wyIds.Contains(p.WyPlayerId.Value))
+            .ToDictionaryAsync(p => p.WyPlayerId!.Value, p => p.PlayerId, ct);
+    }
+
+    /// <summary>
+    /// Maps the team WyIDs in this batch to their dim_team keys
+    /// </summary>
+    private async Task<Dictionary<int, int>> BuildTeamMapAsync(List<WyscoutEventDto> dtos, CancellationToken ct)
+    {
+        var wyIds = dtos
+            .Where(d => d.TeamId is int)
+            .Select(d => d.TeamId!.Value)
+            .Distinct()
+            .ToList();
+
+        if (wyIds.Count == 0)
+            return new Dictionary<int, int>();
+
+        return await _db.Teams
+            .Where(t => t.WyTeamId != null && wyIds.Contains(t.WyTeamId.Value))
+            .ToDictionaryAsync(t => t.WyTeamId!.Value, t => t.TeamId, ct);
     }
 }

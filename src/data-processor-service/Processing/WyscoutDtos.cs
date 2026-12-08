@@ -214,3 +214,71 @@ public class WyscoutMatchDto
     [JsonPropertyName("teamsData")]
     public Dictionary<string, WyscoutMatchTeam>? TeamsData { get; set; }
 }
+
+/// <summary>
+/// A single {x, y} coordinate in the Wyscout event positions array
+/// </summary>
+public class WyscoutPosition
+{
+    [JsonPropertyName("x")]
+    public int X { get; set; }
+
+    [JsonPropertyName("y")]
+    public int Y { get; set; }
+}
+
+/// <summary>
+/// A single Wyscout event tag
+/// </summary>
+public class WyscoutTag
+{
+    [JsonPropertyName("id")]
+    public int Id { get; set; }
+}
+
+/// <summary>
+/// One entry of events.json
+/// The scraper groups events by matchId and stores each match's events
+/// under payload.events (entity_type "match_events")
+/// </summary>
+public class WyscoutEventDto
+{
+    [JsonPropertyName("id")]
+    public long Id { get; set; }
+
+    [JsonPropertyName("matchId")]
+    public int MatchId { get; set; }
+
+    [JsonPropertyName("playerId")]
+    [JsonConverter(typeof(FlexibleNullableIntConverter))]
+    public int? PlayerId { get; set; }
+
+    [JsonPropertyName("teamId")]
+    [JsonConverter(typeof(FlexibleNullableIntConverter))]
+    public int? TeamId { get; set; }
+
+    [JsonPropertyName("eventId")]
+    public int EventId { get; set; }
+
+    [JsonPropertyName("subEventId")]
+    [JsonConverter(typeof(FlexibleNullableIntConverter))]
+    public int? SubEventId { get; set; }
+
+    /// <summary>
+    /// Match period: '1H' or '2H'
+    /// </summary>
+    [JsonPropertyName("matchPeriod")]
+    public string? MatchPeriod { get; set; }
+
+    [JsonPropertyName("eventSec")]
+    public float? EventSec { get; set; }
+
+    /// <summary>
+    /// Origin and (optionally) destination coordinates, each 0-100.
+    /// </summary>
+    [JsonPropertyName("positions")]
+    public List<WyscoutPosition>? Positions { get; set; }
+
+    [JsonPropertyName("tags")]
+    public List<WyscoutTag>? Tags { get; set; }
+}
