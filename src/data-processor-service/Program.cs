@@ -35,6 +35,9 @@ builder.Services.AddScoped<DataProcessor.Processing.ClaimCheckProcessor>();
 // Singleton: the Wyscout player match index is built once and reused across all TM messages
 builder.Services.AddSingleton<DataProcessor.Processing.Matching.PlayerMatchIndex>();
 
+// Singleton: the Capology club match index is built once and reused across all Capology messages
+builder.Services.AddSingleton<DataProcessor.Processing.Matching.CapologyClubIndex>();
+
 var host_app = builder.Build();
 
 // Apply migrations at start so the worker updates the dwh-db schema

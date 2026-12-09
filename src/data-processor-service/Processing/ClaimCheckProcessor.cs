@@ -20,6 +20,7 @@ public class ClaimCheckProcessor
     private readonly FootballDwhContext _db;
     private readonly ILogger<ClaimCheckProcessor> _logger;
     private readonly PlayerMatchIndex _playerMatchIndex;
+    private readonly CapologyClubIndex _clubMatchIndex;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -29,11 +30,13 @@ public class ClaimCheckProcessor
     public ClaimCheckProcessor(
         FootballDwhContext db,
         ILogger<ClaimCheckProcessor> logger,
-        PlayerMatchIndex PlayerMatchIndex)
+        PlayerMatchIndex PlayerMatchIndex,
+        CapologyClubIndex CapologyClubIndex)
     {
         _db = db;
         _logger = logger;
         _playerMatchIndex = PlayerMatchIndex;
+        _clubMatchIndex = CapologyClubIndex;
     }
 
     /// <summary>
@@ -51,6 +54,7 @@ public class ClaimCheckProcessor
             ("wyscout", "matches")       => await UpsertMatchesAsync(rawDocument, ct),
             ("wyscout", "match_events")  => await UpsertMatchEventsAsync(rawDocument, ct),
             ("transfermarkt", "player_details")  => await UpsertPlayerDetailsAsync(rawDocument, ct),
+            ("capology", "club_salaries")        => await UpsertClubSalariesAsync(rawDocument, ct),
             _ => 0, // other sources/entities handled in later ETL steps
         };
     }
@@ -437,8 +441,43 @@ public class ClaimCheckProcessor
 
         // Enrich the player's null fields from the richer TM profile and set tm_player_id
         var player = await _db.Players.FirstOrDefaultAsync(p => p.PlayerId == playerId, ct);
-        if (player is not null)
-            PlayerEnrichment.Enrich(player, dto);
+        if (player is null)
+            return 0;
+
+        // Guard the unique tm_player_id link before enriching
+        // Two TM records can resolve to the same Wyscout player (name+DOB is not a perfect key),
+        // or a tm_player_id can already belong to a different dim_player from an earlier message.
+        // Skip the whole record when the link cannot be made cleanly, so one ambiguous match does not abort the batch.
+        if (!string.IsNullOrWhiteSpace(dto.TmPlayerId))
+        {
+            // This player already linked to a different TM id:
+            // Keep the first TM record match, skip this one
+            if (!string.IsNullOrWhiteSpace(player.TmPlayerId) && player.TmPlayerId != dto.TmPlayerId)
+            {
+                _logger.LogWarning(
+                    "transfermarkt/player_details: player {PlayerId} already linked to tm_id={Existing}; " +
+                    "'{Name}' (tm_id={TmId}) also matched here. Skipping to protect the unique link.",
+                    playerId, player.TmPlayerId, dto.PlayerName, dto.TmPlayerId);
+                return 0;
+            }
+
+            // This TM id is already held by a different player row: 
+            // The matcher sent two players to overlapping ids
+            // Skip rather than collide
+            bool takenByAnother = await _db.Players
+                .AnyAsync(p => p.TmPlayerId == dto.TmPlayerId && p.PlayerId != playerId, ct);
+            if (takenByAnother)
+            {
+                _logger.LogWarning(
+                    "transfermarkt/player_details: tm_id={TmId} ('{Name}') already assigned to another " +
+                    "player; skipping to protect the unique link (would-be player {PlayerId}).",
+                    dto.TmPlayerId, dto.PlayerName, playerId);
+                return 0;
+            }
+        }
+
+        // Enrich the player's null fields from the richer TM profile and set tm_player_id.
+        PlayerEnrichment.Enrich(player, dto);
 
         // Build the in-scope fact rows
         var marketValues = MarketValueMapper.ToFactMarketValues(playerId, dto);
@@ -462,5 +501,95 @@ public class ClaimCheckProcessor
             "{Mv} market values, {Tr} transfers, {Inj} injuries",
             playerId, match.Method, marketValues.Count, transfers.Count, injuries.Count);
         return affected;
+    }
+
+    // =====================================================================
+    // Capology enrichment + fact (fact_player_salary)
+    // =====================================================================
+    private async Task<int> UpsertClubSalariesAsync(BsonDocument rawDocument, CancellationToken ct)
+    {
+        var dto = ExtractObject<CapologyClubDto>(rawDocument);
+        if (dto is null || dto.Salaries is null || dto.Salaries.Count == 0)
+            return 0;
+
+        // Resolve the Capology club slug to a dim_team by name similarity
+        // A club that does not clear the strict bar is skipped and reported,
+        // so its best candidate can be turned into an alias
+        var clubMatcher = await _clubMatchIndex.GetAsync(ct);
+        var clubMatch = clubMatcher.Match(dto.Club);
+        if (clubMatch is null)
+        {
+            var closest = clubMatcher.ClosestCandidate(dto.Club);
+            _logger.LogDebug(
+                "capology/club_salaries: no team match for club slug '{Slug}' (league {League}).\n" +
+                "closest candidate team_id={TeamId} ratio={Ratio}.",
+                dto.Club, dto.League, closest?.TeamId, closest?.Ratio);
+            return 0;
+        }
+
+        int teamId = clubMatch.TeamId;
+        string seasonLabel = CapologyText.NormaliseSeasonLabel(dto.Season);
+
+        // Store the Capology -> dim_team link so the slug is queryable later
+        var team = await _db.Teams.FirstOrDefaultAsync(t => t.TeamId == teamId, ct);
+        if (team is not null && string.IsNullOrWhiteSpace(team.CapClubSlug) && !string.IsNullOrWhiteSpace(dto.Club))
+            team.CapClubSlug = dto.Club;
+
+        // Match each squad player's name globally against dim_player
+        var playerMatcher = await _playerMatchIndex.GetAsync(ct);
+
+        var rows = new List<FactPlayerSalary>();
+        var usedPlayerIds = new HashSet<int>();
+        int unmatched = 0;
+
+        foreach (var salary in dto.Salaries)
+        {
+            var match = playerMatcher.Match(salary.Player, null);
+            if (match is null)
+            {
+                unmatched++;
+                _logger.LogDebug(
+                    "capology/club_salaries: no player match for '{Player}' at club '{Slug}'",
+                    salary.Player, dto.Club);
+                continue;
+            }
+
+            // A fact_player_salary row is unique on (player_id, season_label)
+            // If two Capology names collapse to the same player in one club payload,
+            // keep the first and skip the rest to avoid a duplicate-key insert.
+            if (!usedPlayerIds.Add(match.PlayerId))
+            {
+                _logger.LogDebug(
+                    "capology/club_salaries: player {PlayerId} already matched in this club; " +
+                    "skipping duplicate row for '{Player}'",
+                    match.PlayerId, salary.Player);
+                continue;
+            }
+
+            rows.Add(SalaryMapper.ToFactPlayerSalary(match.PlayerId, teamId, seasonLabel, salary));
+
+            // Flag the player as CapMatched only when the salary fact link is added
+            var player = await _db.Players.FirstOrDefaultAsync(p => p.PlayerId == match.PlayerId, ct);
+            if (player is not null && !player.CapMatched)
+                player.CapMatched = true;
+        }
+
+        // Idempotent reload keyed on the unique index (player_id, season_label):
+        var playerIds = rows.Select(r => r.PlayerId).ToList();
+        if (playerIds.Count > 0)
+        {
+            await _db.PlayerSalaries
+                .Where(s => playerIds.Contains(s.PlayerId) && s.SeasonLabel == seasonLabel)
+                .ExecuteDeleteAsync(ct);
+        }
+
+        _db.PlayerSalaries.AddRange(rows);
+        await _db.SaveChangesAsync(ct);
+
+        _logger.LogDebug(
+            "capology/club_salaries: club '{Slug}' -> team {TeamId} ({Method}), " +
+            "{Matched} salaries loaded, {Unmatched} players unmatched",
+            dto.Club, teamId, clubMatch.Method, rows.Count, unmatched);
+        return rows.Count;
     }
 }

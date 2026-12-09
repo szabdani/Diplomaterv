@@ -1,7 +1,8 @@
 namespace DataProcessor.Processing.Matching;
 
 /// <summary>
-/// Minimal view of a dwh player needed to match an external player against the Wyscout-sourced dim_player set
+/// Minimal view of a dwh player needed to match an TM player against the 
+/// Wyscout-sourced dim_player set.
 /// DimPlayer satisfies this directly, and tests can supply a lightweight fake
 /// </summary>
 public interface IPlayerMatchCandidate
