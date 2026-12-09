@@ -68,6 +68,8 @@ services:
     container_name: metabase-bi
     ports:
       - "3000:3000"
+    volumes:
+      - metabase_data:/metabase.db
     depends_on:
       - postgres
 
@@ -96,3 +98,4 @@ volumes:
   rabbitmq_data:
   postgres_data:
   redis_data:
+  metabase_data:
