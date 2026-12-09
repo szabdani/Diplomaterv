@@ -126,15 +126,25 @@ def discover_all_clubs(driver) -> dict[str, list[str]]:
     Loads clubs from local cache if present, otherwise scrapes the 5 league pages.
     """
     if DISCOVERED_TEAMS_FILE.exists():
-        print(f"[CACHE HIT] Loaded discovered clubs from {DISCOVERED_TEAMS_FILE.name}")
         with open(DISCOVERED_TEAMS_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+            cached = json.load(f)
+        total_cached = sum(len(c) for c in cached.values()) if isinstance(cached, dict) else 0
+        if total_cached > 0:
+            print(f"[CACHE HIT] Loaded {total_cached} clubs from {DISCOVERED_TEAMS_FILE.name}")
+            return cached
+        print(f"[CACHE IGNORED] {DISCOVERED_TEAMS_FILE.name} holds no clubs.")
+
 
     discovered = {}
     for league, url in LEAGUE_PAYROLL_URLS_2017_18.items():
         slugs = get_league_club_slugs(driver, league, url)
         if slugs:
             discovered[league] = slugs
+
+    if sum(len(c) for c in discovered.values()) == 0:
+        # Do not cache an empty result.
+        print("[ERROR] No clubs discovered across any league.")
+        return {}
 
     # Save to disk so we only discover once
     with open(DISCOVERED_TEAMS_FILE, "w", encoding="utf-8") as f:
