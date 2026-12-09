@@ -12,3 +12,10 @@ __pycache__/
 data/wyscout/
 data/capology/
 data/transfermarkt/
+
+# .NET build output
+bin/
+obj/
+
+# User-specific IDE files
+*.user
