@@ -42,6 +42,7 @@ Each service has its own README with build and run instructions:
 
 - [`src/scraper-service`](src/scraper-service/README.md) — Python data-integration pipeline
 - [`src/data-processor-service`](src/data-processor-service/README.md) — .NET processing worker + DWH model
+- [`src/data-processor-service.Tests`](src/data-processor-service.Tests/README.md) — xUnit tests for the processor
 
 ## Data sources
 
