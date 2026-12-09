@@ -4,7 +4,6 @@ import pika
 import gc
 from contextlib import contextmanager
 from collections import defaultdict
-from datetime import datetime, timezone
 from dotenv import load_dotenv
 from pathlib import Path
 from time import perf_counter
@@ -228,6 +227,11 @@ def load_capology_to_datapipeline(capology_clubs_dir: Path, raw_collection, chan
     """
     Reads cached Capology club salary JSONs and dispatches one Claim-Check per club.
     """
+    club_files = sorted(capology_clubs_dir.glob("*.json"))
+    if not club_files:
+        print(f"[WARNING] No Capology club JSON files found in {capology_clubs_dir}.")
+        return
+    
     for club_file in sorted(capology_clubs_dir.glob("*.json")):
         with open(club_file, "r", encoding="utf-8") as f:
             salaries = json.load(f)
@@ -302,7 +306,7 @@ def run_pipeline():
     """
     Full extraction and Claim-Check loading pipeline:
     1. Ensures Wyscout dataset is downloaded & extracted.
-    2. Scrapes Capology 2017/18 salaries (uses local cache if already scraped).
+    2. Scrapes Capology 2017/18 salaries locally. Docker uses the pre-scraped JSON files.
     3. Scrapes Transfermarkt 2017/18 squads & player histories (uses local cache if already scraped).
     4. Stores all raw JSON documents in MongoDB and publishes Claim-Check tickets to RabbitMQ.
     """
@@ -325,7 +329,13 @@ def run_pipeline():
             print("\n" + "=" * 60)
             print("STEP 2: Scraping Capology 2017/18 Club Salaries")
             print("=" * 60)
-            scrape_all_top5_leagues(season="2017-2018")
+            if IS_DOCKER:
+                # Capology is protected by Cloudflare Turnstile, which blocks the containerized browser.
+                # The scrape must be run locally beforehand.
+                print("[SKIP] Running in Docker: skipping the Capology scrape.")
+                print("       Expecting cached club JSONs in data/capology/clubs_2017_2018/")
+            else:
+                scrape_all_top5_leagues(season="2017-2018")
 
         with timed_pipeline_step("STEP 3", step_timings):
             print("\n" + "=" * 60)
