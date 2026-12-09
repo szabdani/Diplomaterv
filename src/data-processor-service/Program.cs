@@ -26,8 +26,14 @@ string dwhConnection =
 builder.Services.AddDbContext<FootballDwhContext>(options =>
     options.UseNpgsql(dwhConnection));
 
-// Register the Worker as a hosted service so it runs in the background
-builder.Services.AddHostedService<Worker>();
+// "capology-only" runs a focused replay of the Capology slice straight from
+// the raw-db MongoDBfor fast local iteration on the club/player matching
+bool capologyOnly = args.Contains("capology-only");
+
+// Register the Worker as a hosted service only for a normal run.
+// The replay drives the processor itself, so it must not also have the Worker draining the queue.
+if (!capologyOnly)
+    builder.Services.AddHostedService<Worker>();
 
 // Scoped one ClaimCheckProcessor per message-processing scope.
 builder.Services.AddScoped<DataProcessor.Processing.ClaimCheckProcessor>();
@@ -45,6 +51,15 @@ using (var scope = host_app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<FootballDwhContext>();
     db.Database.Migrate();
+}
+
+if (capologyOnly)
+{
+    // Run the focused Capology replay once, then exit instead of listening on the queue.
+    using var cts = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
+    await CapologyReplay.RunAsync(host_app.Services, cts.Token);
+    return;
 }
 
 host_app.Run();

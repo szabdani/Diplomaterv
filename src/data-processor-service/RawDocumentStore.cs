@@ -38,4 +38,15 @@ public class RawDocumentStore
         var filter = Builders<BsonDocument>.Filter.Eq("_id", documentId);
         return await _collection.Find(filter).FirstOrDefaultAsync(ct);
     }
+
+    /// <summary>
+    /// Fetch all raw documents for one (source, entity_type), sorted by _id for a stable order.
+    /// Used by focused replay tools that reprocess a single source straight from the raw store, without going through RabbitMQ.
+    /// </summary>
+    public async Task<List<BsonDocument>> FindBySourceAsync(string source, string entityType, CancellationToken ct)
+    {
+        var filter = Builders<BsonDocument>.Filter.Eq("source", source)
+                   & Builders<BsonDocument>.Filter.Eq("entity_type", entityType);
+        return await _collection.Find(filter).Sort(Builders<BsonDocument>.Sort.Ascending("_id")).ToListAsync(ct);
+    }
 }

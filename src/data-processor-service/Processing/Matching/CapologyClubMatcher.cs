@@ -22,19 +22,35 @@ public sealed record ClubMatch(int TeamId, string Method, double Confidence);
 
 /// <summary>
 /// Resolves a Capology club slug (e.g. "manchester-city", "psg", "spal") to a
-/// dwh team id by name similarity against the Wyscout-sourced dim_team set
+/// dwh team id by name similarity against the Wyscout-sourced dim_team set.
+/// Matching tiers:
+/// - alias: explicit slug -> exact Wyscout name, for exceptions (e.g. "lyon" -> "Olympique Lyonnais")
+/// - exact_name: normalized slug equals a team's official or short name.
+/// - token_subset: the significant slug tokens are present in exactly one team's name tokens
+/// / fuzzy: last-resort string similarity above a strict threshold.
+///
+/// Slugs that clear no tier are reported by the caller so an alias can be added.
 /// </summary>
+
 public sealed class CapologyClubMatcher
 {
     // Minimum fuzzy string similarity needed for a match to be accepted
     private const double FuzzyThreshold = 0.80;
+    // Tokens shorter than this are dropped as noise (FC, AC, SV, de, ...).
+    private const int MinTokenLength = 3;
 
     /// <summary>
     /// Normalized Capology slug -> exact Wyscout official name
-    /// Populate from the misses the strict matcher reports:
-    /// - "spal" -> S.P.A.L
+    /// Populate from the misses the strict matcher reports.
     /// </summary>
-    private static readonly Dictionary<string, string> SlugAliases = new();
+    private static readonly Dictionary<string, string> SlugAliases = new()
+    {
+        ["inter milan"]   = "FC Internazionale Milano",
+        ["hamburg"]       = "Hamburger SV",
+        ["hertha berlin"] = "Hertha BSC",
+        ["lyon"]          = "Olympique Lyonnais",
+        ["deportivo"]     = "Real Club Deportivo de La Coruña",
+    };
 
     private sealed record IndexedTeam(int TeamId, string OfficialNorm, string ShortNorm);
 
@@ -50,6 +66,9 @@ public sealed class CapologyClubMatcher
         {
             var officialNorm = PlayerMatchText.Normalize(c.OfficialName);
             var shortNorm = PlayerMatchText.Normalize(c.ShortName);
+
+            // Collect the significant tokens of both names for the token-subset tier
+            var tokens = PlayerMatchText.Tokenize($"{officialNorm} {shortNorm}", MinTokenLength);
 
             var indexed = new IndexedTeam(c.TeamId, officialNorm, shortNorm);
             _teams.Add(indexed);
@@ -117,7 +136,28 @@ public sealed class CapologyClubMatcher
         if (_exactNames.TryGetValue(normalizedSlug, out var exactId))
             return new ClubMatch(exactId, "exact_name", 1.0);
 
-        // Tier 3: strict fuzzy match against official and short names
+        // Tier 3: token-subset match
+        var slugTokens = PlayerMatchText.Tokenize(normalizedSlug, MinTokenLength);
+        if (slugTokens.Count > 0)
+        {
+            int subsetTeamId = -1;
+            int subsetHits = 0;
+            foreach (var team in _teams)
+            {
+                var teamTokens = PlayerMatchText.Tokenize($"{team.OfficialNorm} {team.ShortNorm}", MinTokenLength);
+                if (slugTokens.IsSubsetOf(teamTokens))
+                {
+                    subsetHits++;
+                    subsetTeamId = team.TeamId;
+                    if (subsetHits > 1)
+                        break;
+                }
+            }
+            if (subsetHits == 1)
+                return new ClubMatch(subsetTeamId, "token_subset", 0.90);
+        }
+
+        // Tier 4: strict fuzzy match against official and short names
         var closest = ClosestCandidate(slug);
         if (closest is { } c && c.Ratio >= FuzzyThreshold)
             return new ClubMatch(c.TeamId, "fuzzy", c.Ratio);
