@@ -7,7 +7,7 @@ namespace DataProcessor;
 
 /// <summary>
 /// Focused replay tool for the Capology club-salary slice.
-/// Instead of draining the  whole RabbitMQ queue, this reads the Capology documents straight from the raw-db MongoDB 
+/// Instead of draining the whole RabbitMQ queue, this reads the Capology documents straight from the raw-db MongoDB 
 /// to test the club/player matching and salary mapping logic in isolation.
 /// </summary>
 public static class CapologyReplay

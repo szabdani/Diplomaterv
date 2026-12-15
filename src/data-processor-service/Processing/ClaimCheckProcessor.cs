@@ -22,6 +22,9 @@ public class ClaimCheckProcessor
     private readonly PlayerMatchIndex _playerMatchIndex;
     private readonly CapologyClubIndex _clubMatchIndex;
 
+    private readonly PlayerMatchCache _playerMatchCache;
+
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -30,11 +33,13 @@ public class ClaimCheckProcessor
     public ClaimCheckProcessor(
         FootballDwhContext db,
         ILogger<ClaimCheckProcessor> logger,
+        PlayerMatchCache playerMatchCache,
         PlayerMatchIndex PlayerMatchIndex,
         CapologyClubIndex CapologyClubIndex)
     {
         _db = db;
         _logger = logger;
+        _playerMatchCache = playerMatchCache;
         _playerMatchIndex = PlayerMatchIndex;
         _clubMatchIndex = CapologyClubIndex;
     }
@@ -429,7 +434,8 @@ public class ClaimCheckProcessor
         // Players not in Wyscout are out of scope, so skip them rather than creating a new dim_player row
         var matcher = await _playerMatchIndex.GetAsync(ct);
         var dob = TransfermarktDates.ParseDate(dto.Profile?.DateOfBirth);
-        var match = matcher.Match(dto.PlayerName, dob);
+        var match = await _playerMatchCache.GetOrComputeAsync(dto.TmPlayerId, matcher, dto.PlayerName, dob, ct);
+        
         if (match is null)
         {
             _logger.LogDebug("transfermarkt/player_details: no Wyscout match for '{Name}' (tm_id={TmId})",

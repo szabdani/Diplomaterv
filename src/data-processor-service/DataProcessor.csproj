@@ -19,5 +19,7 @@
     <PackageReference Include="RabbitMQ.Client" Version="7.0.0" />
     <InternalsVisibleTo Include="DataProcessor.Tests" />
     <PackageReference Include="SharpCompress" Version="0.48.0" />
+    <PackageReference Include="Snappier" Version="1.3.0-beta.2" />
+    <PackageReference Include="StackExchange.Redis" Version="2.8.16" />
   </ItemGroup>
 </Project>
